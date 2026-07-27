@@ -11,6 +11,7 @@ asyncio 래퍼를 두지 않는다(webhook_handler와 달리 파이프라인 호
   - POST /invite          초대코드 검증 → 세션 토큰 발급
   - POST /search          세션 검증 → 검색어 정규화 + 장소 검색 → 후보 리스트 (동기)
   - POST /analyze         세션 검증 → 잡 생성 + WebWorkerFunction 비동기 invoke → 202
+  - POST /compare         세션 검증 → 캐시된 후보 요약 비교 + 추천 순위 (동기, LLM 1회)
   - GET  /result/{job_id} 세션 검증 + 소유권 확인 → 잡 상태 반환
   - GET  /admin/stats     관리자 토큰 검증 → 사용량 통계
 
@@ -29,6 +30,7 @@ from urllib.parse import urlparse
 
 import config
 import naver_review_collector
+import place_comparator
 import search_normalizer
 import web_auth
 import web_store
@@ -97,6 +99,8 @@ def _route(method: str, path: str, event: dict) -> dict:
         return _handle_search(event)
     if method == "POST" and path == "/analyze":
         return _handle_analyze(event)
+    if method == "POST" and path == "/compare":
+        return _handle_compare(event)
     if method == "GET" and path == "/admin/stats":
         return _handle_admin_stats(event)
     if method == "GET" and path == "/history":
@@ -259,6 +263,125 @@ def _handle_analyze(event: dict) -> dict:
     return _response(202, {"job_id": job_id})
 
 
+def _handle_compare(event: dict) -> dict:
+    """POST /compare — 세션 검증 후 캐시된 후보 요약을 비교해 추천 순위를 반환한다(동기).
+
+    입력: body에 ``place_ids``(2~5개, 각 ``^\\d+$``). 이미 분석(캐시)된 후보만 비교한다 —
+    신규 스크래핑은 하지 않고 place_comparator가 LLM 1회로 순위를 산정한다.
+
+    처리 순서(엄수): 세션 검증 → body 파싱 → place_ids 검증(형식·순서보존 중복제거 후
+    2~5개) → 캐시 조회(미분석 하나라도 있으면 400) → 일일 LLM 상한 검사 → 사용량 기록
+    (호출 시도=카운트) → 비교 호출 → 결과에 place_name 부착.
+
+    PII 주의(제약 7): 식당명·요약 본문·reason을 INFO 로그에 남기지 않는다. identity·
+    place_id·후보 수·소요 초만 기록한다.
+    """
+    identity = _authenticate_session(event)
+    if not identity:
+        return _response(401, {"error": "unauthorized"})
+
+    body = _parse_json_body(event)
+    if body is None:
+        return _response(400, {"error": "invalid json body"})
+
+    place_ids = body.get("place_ids")
+    if not isinstance(place_ids, list):
+        return _response(400, {"error": "place_ids is required"})
+    # 형식 검증 — 원소는 모두 숫자만 허용(네이버 place_id 체계).
+    for candidate_place_id in place_ids:
+        if not _PLACE_ID_PATTERN.match(str(candidate_place_id)):
+            return _response(400, {"error": "invalid place_id"})
+    # 순서 보존 중복 제거 후 개수 검증(2~5).
+    unique_place_ids: list[str] = []
+    for candidate_place_id in place_ids:
+        normalized = str(candidate_place_id)
+        if normalized not in unique_place_ids:
+            unique_place_ids.append(normalized)
+    if not 2 <= len(unique_place_ids) <= 5:
+        return _response(400, {"error": "2 to 5 place_ids required"})
+
+    # 캐시 조회 — 미분석(미스·summary_json 파싱 실패) 후보를 수집한다.
+    candidate_list: list[dict] = []
+    missing_place_ids: list[str] = []
+    for place_id in unique_place_ids:
+        cached = web_store.lookup_cached_summary(place_id)
+        summary = _parse_cached_summary(cached)
+        if summary is None:
+            missing_place_ids.append(place_id)
+            continue
+        candidate_list.append(
+            {
+                "place_id": place_id,
+                "place_name": cached["place_name"],
+                "review_count": cached["review_count"],
+                "summary": summary,
+            }
+        )
+    if missing_place_ids:
+        # 미분석 후보가 있으면 비교하지 않는다(comparator 미호출).
+        return _response(
+            400,
+            {"error": "place not analyzed", "missing_place_ids": missing_place_ids},
+        )
+
+    # 일일 LLM 상한 검사 — 비교도 LLM 호출(비용)이므로 /analyze와 동일하게 막는다.
+    if web_store.get_daily_llm_count(identity) >= config.WEB_DAILY_LLM_LIMIT:
+        logger.warning("일일 LLM 상한 초과 — 429 (identity=%s)", identity)
+        return _response(429, {"error": "daily limit exceeded"})
+
+    # 호출 시도 = 카운트(성공·실패 무관 — 워커 관례와 동일).
+    web_store.log_usage(identity, cache_hit=False)
+
+    compare_started = time.monotonic()
+    comparison = place_comparator.compare_places(candidate_list)
+    compare_seconds = time.monotonic() - compare_started
+    if comparison is None:
+        logger.warning("식당 비교 결과 없음 — 502 (identity=%s)", identity)
+        return _response(502, {"error": "comparison unavailable"})
+
+    # ranking 항목에 캐시에서 읽은 place_name을 부착한다(comparator는 place_name 미출력).
+    place_name_by_id = {
+        candidate["place_id"]: candidate["place_name"] for candidate in candidate_list
+    }
+    ranking = [
+        {
+            "rank": entry["rank"],
+            "place_id": entry["place_id"],
+            "place_name": place_name_by_id.get(entry["place_id"], ""),
+            "reason": entry["reason"],
+        }
+        for entry in comparison["ranking"]
+    ]
+    # PII 금지 — identity·후보 수·소요 초만 기록(식당명·reason 미로깅).
+    logger.info(
+        "식당 비교 완료(identity=%s, 후보=%d곳, compare=%.2fs)",
+        identity,
+        len(candidate_list),
+        compare_seconds,
+    )
+    return _response(
+        200,
+        {
+            "ranking": ranking,
+            "overall": comparison["overall"],
+            "caution": comparison["caution"],
+        },
+    )
+
+
+def _parse_cached_summary(cached: dict | None) -> dict | None:
+    """캐시 항목의 summary_json을 dict로 파싱한다. 미스·파싱 실패·비객체는 None(미분석 취급)."""
+    if not cached:
+        return None
+    try:
+        summary = json.loads(cached.get("summary_json") or "")
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(summary, dict):
+        return None
+    return summary
+
+
 def _handle_result(event: dict) -> dict:
     """GET /result/{job_id} — 세션 검증 + 소유권 확인 후 잡 상태를 반환한다."""
     identity = _authenticate_session(event)
@@ -281,6 +404,7 @@ def _handle_result(event: dict) -> dict:
             "review_count": job.get("review_count"),
             "cache_hit": job.get("cache_hit"),
             "updated_at": job.get("updated_at"),
+            "place_id": job.get("place_id", ""),
         }
     elif status == "error":
         payload = {"status": "error", "error_message": job.get("error_message")}

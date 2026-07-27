@@ -39,6 +39,9 @@ ANTHROPIC_MODEL: str = "claude-haiku-4-5"
 # 분석 기능 킬 스위치 — 기본 true라 기존 동작 불변, 환경변수로 끌 수 있다(비용 차단용).
 LLM_COMMENTARY_ENABLED: bool = os.getenv("LLM_COMMENTARY_ENABLED", "true").lower() == "true"
 LLM_MAX_OUTPUT_TOKENS: int = 2000            # 분석 응답 max_tokens
+# 식당 후보 비교(place_comparator) 응답 max_tokens — 순위+근거 N개(최대 5)만 출력하므로
+# 분석용(2000)보다 짧게 잡는다(비용·지연 최소화).
+COMPARE_LLM_MAX_TOKENS: int = 1000
 
 # 검색어 정규화(search_normalizer) — 자연어 프롬프트를 네이버 검색어로 변환하는 저비용 LLM.
 # 분석용(ANTHROPIC_MODEL)과 별개의 경량 모델·짧은 max_tokens를 쓴다(비용·지연 최소화).

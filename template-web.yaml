@@ -116,7 +116,10 @@ Resources:
           DYNAMO_TABLE_PREFIX: !Ref TablePrefix
           WEB_WORKER_FUNCTION_NAME: !Ref WebWorkerFunction
           SEARCH_LLM_ENABLED: !Ref SearchLlmEnabled
-          # 일일 LLM 상한 검사는 이 함수(_handle_analyze)에서만 수행 — WebWorker에는 주입하지 않는다.
+          # POST /compare의 식당 비교(place_comparator)가 이 함수에서 LLM을 동기 호출하므로
+          # 킬 스위치를 주입한다(review_analyst와 동일한 config.LLM_COMMENTARY_ENABLED).
+          LLM_COMMENTARY_ENABLED: !Ref LlmCommentaryEnabled
+          # 일일 LLM 상한 검사는 이 함수(_handle_analyze·_handle_compare)에서만 수행 — WebWorker에는 주입하지 않는다.
           WEB_DAILY_LLM_LIMIT: !Ref WebDailyLlmLimit
           # 캐시 히트 직결(lookup_cached_summary)이 prod 캐시를 read-through로 읽는다.
           PROD_REVIEW_CACHE_TABLE: !Ref ProdReviewCacheTable
@@ -138,6 +141,12 @@ Resources:
           Properties:
             ApiId: !Ref WebHttpApi
             Path: /analyze
+            Method: post
+        Compare:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref WebHttpApi
+            Path: /compare
             Method: post
         Result:
           Type: HttpApi

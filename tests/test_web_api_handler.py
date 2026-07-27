@@ -670,6 +670,245 @@ class TestAnalyzeDailyLimit:
         mock_get_count.assert_not_called()
 
 
+class TestCompare:
+    """POST /compare — 캐시된 후보 요약 비교 + 추천 순위(동기, LLM 1회)."""
+
+    # lookup_cached_summary가 반환하는 정규화 캐시 항목 형태
+    def _cached(self, place_name: str, summary: dict, review_count: int = 30) -> dict:
+        return {
+            "summary_json": json.dumps(summary, ensure_ascii=False),
+            "place_name": place_name,
+            "address": "경기 성남시",
+            "review_count": review_count,
+            "updated_at": "2026-07-07T12:00:00+09:00",
+        }
+
+    _SUMMARY_A = {
+        "overall": "고기 품질이 좋다",
+        "pros": ["고기 질이 좋다"],
+        "cons": ["웨이팅이 길다"],
+        "menus": [{"name": "목살", "sentiment": "추천", "mentions": 12}],
+        "caution": None,
+    }
+    _SUMMARY_B = {
+        "overall": "가성비가 좋다",
+        "pros": ["가성비"],
+        "cons": ["위생 아쉬움"],
+        "menus": [],
+        "caution": None,
+    }
+
+    _COMPARISON = {
+        "ranking": [
+            {"rank": 1, "place_id": "111", "reason": "장점이 많다"},
+            {"rank": 2, "place_id": "222", "reason": "위생 지적이 있다"},
+        ],
+        "overall": "돈멜이 낫다",
+        "caution": None,
+    }
+
+    def _event(self, place_ids, token=None) -> dict:
+        return build_event(
+            "POST",
+            "/compare",
+            body={"place_ids": place_ids},
+            headers=bearer(token or session_token()),
+        )
+
+    def _lookup_side_effect(self):
+        """place_id별 캐시 항목을 반환하는 side_effect 함수를 만든다."""
+        cache_by_id = {
+            "111": self._cached("돈멜 본점", self._SUMMARY_A, review_count=42),
+            "222": self._cached("김가네 식당", self._SUMMARY_B, review_count=8),
+        }
+        return lambda place_id: cache_by_id.get(place_id)
+
+    def test_토큰이_없으면_401을_반환한다(self):
+        event = build_event("POST", "/compare", body={"place_ids": ["111", "222"]})
+
+        result = web_api_handler.lambda_handler(event, None)
+
+        assert result["statusCode"] == 401
+
+    def test_body가_json이_아니면_400을_반환한다(self):
+        event = build_event(
+            "POST", "/compare", body="not-json{{{", headers=bearer(session_token())
+        )
+
+        result = web_api_handler.lambda_handler(event, None)
+
+        assert result["statusCode"] == 400
+        assert json.loads(result["body"])["error"] == "invalid json body"
+
+    def test_place_ids가_없으면_400을_반환한다(self):
+        event = build_event(
+            "POST", "/compare", body={}, headers=bearer(session_token())
+        )
+
+        result = web_api_handler.lambda_handler(event, None)
+
+        assert result["statusCode"] == 400
+        assert json.loads(result["body"])["error"] == "place_ids is required"
+
+    def test_place_ids가_리스트가_아니면_400을_반환한다(self):
+        event = build_event(
+            "POST", "/compare", body={"place_ids": "111"}, headers=bearer(session_token())
+        )
+
+        result = web_api_handler.lambda_handler(event, None)
+
+        assert result["statusCode"] == 400
+        assert json.loads(result["body"])["error"] == "place_ids is required"
+
+    def test_형식이_틀린_place_id가_있으면_400을_반환한다(self):
+        with patch("place_comparator.compare_places") as mock_compare:
+            result = web_api_handler.lambda_handler(
+                self._event(["111", "abc; DROP"]), None
+            )
+
+        assert result["statusCode"] == 400
+        assert json.loads(result["body"])["error"] == "invalid place_id"
+        mock_compare.assert_not_called()
+
+    def test_후보가_1개면_400을_반환한다(self):
+        result = web_api_handler.lambda_handler(self._event(["111"]), None)
+
+        assert result["statusCode"] == 400
+        assert json.loads(result["body"])["error"] == "2 to 5 place_ids required"
+
+    def test_후보가_6개면_400을_반환한다(self):
+        result = web_api_handler.lambda_handler(
+            self._event(["1", "2", "3", "4", "5", "6"]), None
+        )
+
+        assert result["statusCode"] == 400
+        assert json.loads(result["body"])["error"] == "2 to 5 place_ids required"
+
+    def test_중복_제거_후_1개면_400을_반환한다(self):
+        result = web_api_handler.lambda_handler(
+            self._event(["111", "111"]), None
+        )
+
+        assert result["statusCode"] == 400
+        assert json.loads(result["body"])["error"] == "2 to 5 place_ids required"
+
+    def test_미분석_후보가_있으면_400과_missing을_반환하고_비교하지_않는다(self):
+        # 111은 캐시 히트, 222는 미스 → 400 + missing_place_ids=["222"].
+        def _lookup(place_id):
+            if place_id == "111":
+                return self._cached("돈멜 본점", self._SUMMARY_A)
+            return None
+
+        with patch(
+            "web_store.lookup_cached_summary", side_effect=_lookup
+        ), patch("place_comparator.compare_places") as mock_compare, patch(
+            "web_store.log_usage"
+        ) as mock_log_usage:
+            result = web_api_handler.lambda_handler(
+                self._event(["111", "222"]), None
+            )
+
+        assert result["statusCode"] == 400
+        body = json.loads(result["body"])
+        assert body["error"] == "place not analyzed"
+        assert body["missing_place_ids"] == ["222"]
+        mock_compare.assert_not_called()
+        mock_log_usage.assert_not_called()
+
+    def test_summary_json_파싱_실패도_미분석으로_취급한다(self):
+        # summary_json이 깨진 후보는 미분석으로 간주한다.
+        def _lookup(place_id):
+            if place_id == "111":
+                return self._cached("돈멜 본점", self._SUMMARY_A)
+            return {
+                "summary_json": "{깨진 json",
+                "place_name": "김가네",
+                "address": "주소",
+                "review_count": 5,
+                "updated_at": "2026-07-07T12:00:00+09:00",
+            }
+
+        with patch(
+            "web_store.lookup_cached_summary", side_effect=_lookup
+        ), patch("place_comparator.compare_places") as mock_compare:
+            result = web_api_handler.lambda_handler(
+                self._event(["111", "222"]), None
+            )
+
+        assert result["statusCode"] == 400
+        assert json.loads(result["body"])["missing_place_ids"] == ["222"]
+        mock_compare.assert_not_called()
+
+    def test_상한_이상이면_429로_막고_비교하지_않는다(self):
+        with patch(
+            "web_store.lookup_cached_summary", side_effect=self._lookup_side_effect()
+        ), patch(
+            "web_store.get_daily_llm_count",
+            return_value=config.WEB_DAILY_LLM_LIMIT,
+        ), patch("place_comparator.compare_places") as mock_compare, patch(
+            "web_store.log_usage"
+        ) as mock_log_usage:
+            result = web_api_handler.lambda_handler(
+                self._event(["111", "222"]), None
+            )
+
+        assert result["statusCode"] == 429
+        assert json.loads(result["body"])["error"] == "daily limit exceeded"
+        mock_compare.assert_not_called()
+        mock_log_usage.assert_not_called()
+
+    def test_비교_실패면_502를_반환하되_사용량은_기록한다(self):
+        with patch(
+            "web_store.lookup_cached_summary", side_effect=self._lookup_side_effect()
+        ), patch(
+            "place_comparator.compare_places", return_value=None
+        ) as mock_compare, patch("web_store.log_usage") as mock_log_usage:
+            result = web_api_handler.lambda_handler(
+                self._event(["111", "222"]), None
+            )
+
+        assert result["statusCode"] == 502
+        assert json.loads(result["body"])["error"] == "comparison unavailable"
+        mock_compare.assert_called_once()
+        # 호출 시도 = 카운트(성공·실패 무관).
+        mock_log_usage.assert_called_once_with(INVITE_IDENTITY, cache_hit=False)
+
+    def test_정상이면_place_name을_부착해_200을_반환한다(self):
+        with patch(
+            "web_store.lookup_cached_summary", side_effect=self._lookup_side_effect()
+        ) as mock_lookup, patch(
+            "place_comparator.compare_places", return_value=self._COMPARISON
+        ) as mock_compare, patch("web_store.log_usage") as mock_log_usage:
+            result = web_api_handler.lambda_handler(
+                self._event(["111", "222"]), None
+            )
+
+        assert result["statusCode"] == 200
+        body = json.loads(result["body"])
+        # ranking에 캐시 place_name이 부착된다.
+        assert body["ranking"] == [
+            {"rank": 1, "place_id": "111", "place_name": "돈멜 본점", "reason": "장점이 많다"},
+            {"rank": 2, "place_id": "222", "place_name": "김가네 식당", "reason": "위생 지적이 있다"},
+        ]
+        assert body["overall"] == "돈멜이 낫다"
+        assert body["caution"] is None
+
+        # lookup이 각 place_id로 호출된다.
+        assert mock_lookup.call_count == 2
+        looked_up = {call.args[0] for call in mock_lookup.call_args_list}
+        assert looked_up == {"111", "222"}
+
+        # 사용량은 cache_hit=False로 기록된다.
+        mock_log_usage.assert_called_once_with(INVITE_IDENTITY, cache_hit=False)
+
+        # comparator에 넘긴 후보 리스트에 place_id·place_name·review_count·summary가 담긴다.
+        candidate_list = mock_compare.call_args.args[0]
+        assert [c["place_id"] for c in candidate_list] == ["111", "222"]
+        assert candidate_list[0]["place_name"] == "돈멜 본점"
+        assert candidate_list[0]["review_count"] == 42
+        assert candidate_list[0]["summary"]["overall"] == "고기 품질이 좋다"
+
+
 class TestWarmup:
     def test_warmup_이벤트는_라우팅없이_200을_반환한다(self):
         with patch("web_store.create_job") as mock_create_job:
@@ -765,6 +1004,7 @@ class TestResult:
             "review_count": Decimal("42"),  # DynamoDB Decimal
             "cache_hit": False,
             "updated_at": "2026-07-07T12:00:00+09:00",
+            "place_id": "33099281",
         }
         with patch("web_store.get_job", return_value=job):
             result = web_api_handler.lambda_handler(
@@ -778,6 +1018,28 @@ class TestResult:
         assert body["place_name"] == "돈멜"
         # updated_at(요약 갱신 시점)이 done 응답에 포함된다.
         assert body["updated_at"] == "2026-07-07T12:00:00+09:00"
+        # place_id가 done 응답에 포함된다(일괄 분석 → 비교 진입에 필요).
+        assert body["place_id"] == "33099281"
+
+    def test_done_응답의_place_id는_없으면_빈_문자열로_폴백한다(self):
+        # 구버전 잡(place_id 필드 없음)은 빈 문자열로 폴백한다.
+        job = {
+            "identity": INVITE_IDENTITY,
+            "status": "done",
+            "summary_json": '{"a": 1}',
+            "place_name": "돈멜",
+            "address": "성남시",
+            "review_count": Decimal("42"),
+            "cache_hit": False,
+            "updated_at": "2026-07-07T12:00:00+09:00",
+        }
+        with patch("web_store.get_job", return_value=job):
+            result = web_api_handler.lambda_handler(
+                self._event("job-1", session_token()), None
+            )
+
+        assert result["statusCode"] == 200
+        assert json.loads(result["body"])["place_id"] == ""
 
     def test_error_상태를_반환한다(self):
         job = {
