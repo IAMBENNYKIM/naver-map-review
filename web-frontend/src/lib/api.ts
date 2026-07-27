@@ -9,6 +9,8 @@ import type {
   AnalysisResult,
   AnalysisStage,
   AnalysisTarget,
+  ComparisonEntry,
+  ComparisonResult,
   DailyUsage,
   HistoryEntry,
   PlaceCandidate,
@@ -263,6 +265,7 @@ interface RawResultResponse {
   cache_hit?: boolean;
   updated_at?: string;
   error_message?: string;
+  place_id?: string;
 }
 
 /**
@@ -373,7 +376,70 @@ export async function fetchResult(
     cacheHit: Boolean(raw.cache_hit),
     updatedAt: raw.updated_at ?? null,
     errorMessage: raw.error_message ?? null,
+    placeId: raw.place_id ?? null,
   };
+}
+
+/** `POST /compare` 원본 응답(snake_case). */
+interface RawComparisonResponse {
+  ranking?: unknown;
+  overall?: unknown;
+  caution?: unknown;
+}
+
+/**
+ * 순위 항목 한 건을 방어적으로 매핑한다.
+ * rank·place_id 가 온전치 않으면 null 을 반환해 호출부가 걸러내게 한다.
+ */
+function toComparisonEntry(value: unknown): ComparisonEntry | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const rank =
+    typeof record.rank === "number" && Number.isFinite(record.rank)
+      ? record.rank
+      : null;
+  const placeId = typeof record.place_id === "string" ? record.place_id : "";
+  if (rank === null || !placeId) {
+    return null;
+  }
+  const placeName =
+    typeof record.place_name === "string" ? record.place_name : "";
+  const reason = typeof record.reason === "string" ? record.reason : "";
+  return { rank, placeId, placeName, reason };
+}
+
+/**
+ * `POST /compare` — 이미 분석된 후보 2~5곳의 요약을 비교해 추천 순위를 받는다.
+ * 응답 형태가 어긋나면(순위 배열 아님·전부 무효) ApiError(502) 로 정규화한다.
+ */
+export async function requestCompare(
+  token: string,
+  placeIds: string[],
+): Promise<ComparisonResult> {
+  const raw = await request<RawComparisonResponse>({
+    method: "POST",
+    path: "/compare",
+    token,
+    body: { place_ids: placeIds },
+  });
+
+  const ranking = Array.isArray(raw.ranking)
+    ? raw.ranking
+        .map(toComparisonEntry)
+        .filter((entry): entry is ComparisonEntry => entry !== null)
+    : [];
+  if (ranking.length === 0) {
+    // 순위가 비어 있으면(형태 이상·전부 무효) 결과로 쓸 수 없다 — 그 밖 오류로 정규화.
+    throw new ApiError("순위 응답을 해석하지 못했어요.", 502);
+  }
+  // rank 오름차순 보장(백엔드가 정렬하지만 방어적으로 재정렬한다).
+  ranking.sort((left, right) => left.rank - right.rank);
+
+  const overall = typeof raw.overall === "string" ? raw.overall : "";
+  const caution = typeof raw.caution === "string" ? raw.caution : null;
+  return { ranking, overall, caution };
 }
 
 /** 숫자로 강제 변환한다. 유한수가 아니면 0. */

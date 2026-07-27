@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ChevronDown,
   X,
+  Trophy,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -17,12 +18,14 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { AnalysisStatusPanel } from "@/components/AnalysisStatusPanel";
+import { CompareRankingCard } from "@/components/CompareRankingCard";
 import type { AnalysisPhase } from "@/hooks/useAnalysis";
 import {
   useBatchAnalysis,
   type BatchEntry,
   type BatchItemState,
 } from "@/hooks/useBatchAnalysis";
+import { useComparison } from "@/hooks/useComparison";
 import { ApiError, searchPlaces } from "@/lib/api";
 import type { PlaceCandidate } from "@/lib/types";
 
@@ -97,10 +100,29 @@ export function SearchView({ token, onSessionExpired }: SearchViewProps) {
     cancel,
     reset,
   } = useBatchAnalysis({ token, onSessionExpired });
+  const comparison = useComparison({ token, onSessionExpired });
 
   const isSearching = searchPhase === "searching";
   // place_id로 항목 상태를 빠르게 조회하기 위한 맵.
   const itemByKey = new Map(items.map((item) => [item.entry.key, item]));
+
+  // 비교 대상 place_id 수집 — 완료 항목의 result.placeId 우선, 없으면(구백엔드)
+  // 항목 key가 숫자 place_id면 폴백한다. 중복은 제거한다.
+  const comparablePlaceIds = Array.from(
+    new Set(
+      items
+        .filter((item) => item.status === "done")
+        .map((item) => {
+          if (item.result?.placeId) {
+            return item.result.placeId;
+          }
+          return /^\d+$/.test(item.entry.key) ? item.entry.key : null;
+        })
+        .filter((placeId): placeId is string => placeId !== null),
+    ),
+  );
+  // 비실행 중 && 비교 가능한 후보 2곳 이상일 때만 순위 매기기를 노출한다.
+  const canCompare = !isRunning && comparablePlaceIds.length >= 2;
 
   // 다음 일괄 분석이 가리킬 오프셋과 노출 여부.
   const nextBatchOffset = batchStarted ? batchOffset + BATCH_SIZE : 0;
@@ -133,6 +155,7 @@ export function SearchView({ token, onSessionExpired }: SearchViewProps) {
 
     // 새 검색 — 진행 중 배치를 중단하고 항목 전체와 일괄 분석 진척을 초기화한다.
     reset();
+    comparison.reset(); // 낡은 순위가 새 목록과 어긋나지 않도록 초기화한다.
     setBatchStarted(false);
     setBatchOffset(0);
     setCollapsedKeys(new Set()); // 접힘 상태도 초기화한다.
@@ -179,6 +202,7 @@ export function SearchView({ token, onSessionExpired }: SearchViewProps) {
       return; // waiting·running 항목은 무시(isRunning 잠금이 이미 커버하나 명시 유지).
     }
     // 미분석 항목 — 단건 클릭 = 병합 배치 1건. 일괄 분석 진척(오프셋)은 되돌리지 않는다.
+    comparison.reset(); // 새 항목이 추가되므로 낡은 순위를 초기화한다.
     expandKeys([place.placeId]); // 새로 분석하는 항목은 접힘을 해제한다(자동 펼침).
     startBatch([toBatchEntry(place)]);
   }
@@ -191,6 +215,7 @@ export function SearchView({ token, onSessionExpired }: SearchViewProps) {
     }
     setBatchOffset(offset);
     setBatchStarted(true);
+    comparison.reset(); // 새 배치 시작 — 낡은 순위를 초기화한다.
     expandKeys(slice.map((place) => place.placeId)); // 새로 분석하는 항목은 접힘을 해제한다.
     startBatch(slice.map(toBatchEntry));
   }
@@ -316,6 +341,56 @@ export function SearchView({ token, onSessionExpired }: SearchViewProps) {
                   여러 곳을 순서대로 이어서 분석해요. 한 곳당 최대 1분까지 걸릴
                   수 있어요.
                 </p>
+              </div>
+            ) : null}
+
+            {/* 후보 비교 — 완료 항목 2곳 이상일 때 순위 매기기 제공 */}
+            {canCompare ||
+            comparison.phase === "done" ||
+            comparison.phase === "error" ? (
+              <div className="space-y-3">
+                {comparison.phase !== "done" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    onClick={() => comparison.run(comparablePlaceIds)}
+                    disabled={
+                      comparison.phase === "loading" ||
+                      comparablePlaceIds.length < 2
+                    }
+                  >
+                    {comparison.phase === "loading" ? (
+                      <>
+                        <Spinner className="h-4 w-4" />
+                        순위 매기는 중…
+                      </>
+                    ) : (
+                      <>
+                        <Trophy className="h-4 w-4" aria-hidden="true" />
+                        {comparison.phase === "error"
+                          ? "순위 다시 매기기"
+                          : "추천 순위 매기기"}
+                      </>
+                    )}
+                  </Button>
+                ) : null}
+
+                {comparison.phase === "error" && comparison.errorText ? (
+                  <Card>
+                    <CardContent className="flex items-start gap-3 text-sm text-rose-600 dark:text-rose-400">
+                      <AlertCircle
+                        className="mt-0.5 h-5 w-5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span role="alert">{comparison.errorText}</span>
+                    </CardContent>
+                  </Card>
+                ) : null}
+
+                {comparison.phase === "done" && comparison.result ? (
+                  <CompareRankingCard result={comparison.result} />
+                ) : null}
               </div>
             ) : null}
 

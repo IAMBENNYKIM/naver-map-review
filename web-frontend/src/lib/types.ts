@@ -92,6 +92,31 @@ export interface AnalysisResult {
   /** 분석/캐시 갱신 시점 ISO 문자열. 없으면 null. */
   updatedAt: string | null;
   errorMessage: string | null;
+  /**
+   * 분석된 장소의 place_id. 후보 비교(`POST /compare`)의 대상 수집에 쓴다.
+   * 구버전 백엔드 응답에는 없을 수 있어 null 을 허용한다.
+   */
+  placeId: string | null;
+}
+
+/** `POST /compare` 응답의 순위 항목 한 곳 (snake_case → camelCase 매핑 후). */
+export interface ComparisonEntry {
+  /** 1부터 시작하는 순위(오름차순). */
+  rank: number;
+  placeId: string;
+  placeName: string;
+  /** 이 순위를 매긴 근거 한 줄. */
+  reason: string;
+}
+
+/** `POST /compare` 응답을 camelCase로 매핑한 후보 비교 결과. */
+export interface ComparisonResult {
+  /** rank 오름차순으로 정렬된 순위 목록. */
+  ranking: ComparisonEntry[];
+  /** 비교 총평. */
+  overall: string;
+  /** 주의 안내. 없으면 null. */
+  caution: string | null;
 }
 
 /** `GET /admin/stats` 응답의 일자별 사용량 한 칸. */

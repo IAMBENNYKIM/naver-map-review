@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Search, X } from "lucide-react";
+import { Search, X, Trophy, AlertCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,8 +13,10 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { AnalysisStatusPanel } from "@/components/AnalysisStatusPanel";
+import { CompareRankingCard } from "@/components/CompareRankingCard";
 import type { AnalysisPhase } from "@/hooks/useAnalysis";
 import { useBatchAnalysis, type BatchItemState } from "@/hooks/useBatchAnalysis";
+import { useComparison } from "@/hooks/useComparison";
 import { extractNaverUrls } from "@/lib/naver-url";
 
 /** 붙여넣기 예시 placeholder (네이버 앱 공유 텍스트 형태). */
@@ -93,6 +95,18 @@ export function AnalyzeView({
 
   const { items, isRunning, completedCount, startBatch, refreshItem, cancel, reset } =
     useBatchAnalysis({ token, onSessionExpired });
+  const comparison = useComparison({ token, onSessionExpired });
+
+  // 비교 대상 place_id 수집 — 완료 항목 중 placeId가 있는 것만(URL key라 폴백 불가).
+  const comparablePlaceIds = Array.from(
+    new Set(
+      items
+        .filter((item) => item.status === "done" && item.result?.placeId)
+        .map((item) => item.result?.placeId as string),
+    ),
+  );
+  // 비실행 중 && 비교 가능한 후보 2곳 이상일 때만 순위 매기기를 노출한다.
+  const canCompare = !isRunning && comparablePlaceIds.length >= 2;
 
   const {
     register,
@@ -125,6 +139,7 @@ export function AnalyzeView({
 
     // 새 제출은 새 목록으로 본다 — 병합 잔여를 남기지 않도록 먼저 비운다.
     reset();
+    comparison.reset(); // 낡은 순위가 새 목록과 어긋나지 않도록 초기화한다.
     startBatch(
       urlsToAnalyze.map((url) => ({
         key: url,
@@ -229,6 +244,51 @@ export function AnalyzeView({
             여러 링크를 순서대로 이어서 분석해요. 한 곳당 최대 1분까지 걸릴 수
             있어요.
           </p>
+        </div>
+      ) : null}
+
+      {/* 후보 비교 — 완료 항목 2곳 이상일 때 순위 매기기 제공 */}
+      {canCompare || comparison.phase === "done" || comparison.phase === "error" ? (
+        <div className="space-y-3">
+          {comparison.phase !== "done" ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={() => comparison.run(comparablePlaceIds)}
+              disabled={comparison.phase === "loading" || comparablePlaceIds.length < 2}
+            >
+              {comparison.phase === "loading" ? (
+                <>
+                  <Spinner className="h-4 w-4" />
+                  순위 매기는 중…
+                </>
+              ) : (
+                <>
+                  <Trophy className="h-4 w-4" aria-hidden="true" />
+                  {comparison.phase === "error"
+                    ? "순위 다시 매기기"
+                    : "추천 순위 매기기"}
+                </>
+              )}
+            </Button>
+          ) : null}
+
+          {comparison.phase === "error" && comparison.errorText ? (
+            <Card>
+              <CardContent className="flex items-start gap-3 text-sm text-rose-600 dark:text-rose-400">
+                <AlertCircle
+                  className="mt-0.5 h-5 w-5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span role="alert">{comparison.errorText}</span>
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {comparison.phase === "done" && comparison.result ? (
+            <CompareRankingCard result={comparison.result} />
+          ) : null}
         </div>
       ) : null}
 
