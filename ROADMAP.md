@@ -116,6 +116,12 @@
   - **보관함 접기 토글 + 보관함 내 검색(#3)**: 보관함(`HistoryView`)에서 완료 항목 재클릭 접기 토글 + 식당명·주소 로컬 필터(서버 호출 없는 클라이언트 필터). 커밋 `717bca1`.
   - 프론트 전용 개선(백엔드·인프라 무변경). 계약은 5-11의 `/history`·검색 배치 흐름 재사용.
 
+- [x] 5-13 (A/D) 여러 후보 추천 순위 (2026-07-27, VOC "약속 후보 몇 곳 중 추천 순위"):
+  - **`POST /compare`(동기)**: 일괄 분석 완료 후보 2~5곳의 캐시된 요약을 서버가 직접 조회해 Haiku 1회로 순위·근거·총평 산정(신규 스크래핑 0회 — 네이버 429 위험 무증가). 신규 모듈 `place_comparator.py`(non-critical — 실패 시 502 폴백), 순열·rank 연속 검증 + place_name 서버 부착(환각 0). 일일 상한(`llm#`) 카운트 포함, 킬 스위치 `LLM_COMMENTARY_ENABLED` 재사용(WebApiFunction에 환경변수 주입).
+  - **place_id 노출 보완**: `complete_job`이 resolve된 place_id를 잡에 SET(truthy만), `GET /result` done 응답에 `place_id` 추가 — URL 붙여넣기 배치에서도 비교 입력 수집 가능.
+  - **프론트**: `useComparison` 훅 + `CompareRankingCard`(1위 강조), 완료 항목 2곳 이상일 때 "추천 순위 매기기" 버튼(검색·다중 링크 화면 공통), 새 검색·제출·배치 시작 시 순위 초기화.
+  - 계약은 `PRD.md` §10-4, 설계 근거는 `docs/web-design.md` 결정 10. 커밋 `3fa2b64`~`6851704`.
+
 ## 백로그 (MVP 이후, VOC 기반 결정)
 
 - ~~per-identity 일일 쿼터~~ → 5-10에서 구현 완료(`WEB_DAILY_LLM_LIMIT`, 2026-07-18). 확산 시 한도 조정·검색 경로 쿼터 확대는 잔여 과제.

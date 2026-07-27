@@ -192,9 +192,9 @@ URL을 모르는 사용자를 위해 자연어 프롬프트로 장소를 찾아 
 - `stage` ∈ `"cache_check"` → `"collecting"` → `"summarizing"` → `""`(구버전·전이 전 폴백). 대기 중 현재 단계 표시용.
 ```json
 { "status": "done", "summary_json": "{...}", "place_name": "...", "address": "...",
-  "review_count": 48, "cache_hit": false, "updated_at": "2026-07-21T..." }
+  "review_count": 48, "cache_hit": false, "updated_at": "2026-07-21T...", "place_id": "1234567" }
 ```
-- `summary_json`은 **JSON 문자열**(파싱하면 §4 분석 계약 구조 — 프론트가 `parseSummaryJson`으로 파싱). `cache_hit`은 캐시 응답 여부, `updated_at`은 분석 시각(ISO 8601·KST).
+- `summary_json`은 **JSON 문자열**(파싱하면 §4 분석 계약 구조 — 프론트가 `parseSummaryJson`으로 파싱). `cache_hit`은 캐시 응답 여부, `updated_at`은 분석 시각(ISO 8601·KST). `place_id`는 resolve된 장소 식별자(§10-4 후보 비교의 입력 수집용 — 구버전 잡은 빈 문자열).
 ```json
 { "status": "error", "error_message": "..." }
 ```
@@ -225,3 +225,29 @@ UI: 항목 클릭 시 재분석(place_id 경로라 캐시 히트 직결로 즉�
 프론트가 한 번에 하나씩 순차 실행하고(동시 워커 ≤ 1 — 네이버 429 방어) 429 응답 시 잔여 대상을 조기 중단하는 설계 근거는 `docs/web-design.md` 결정 9-① 참조.
 
 **일일 LLM 상한**: 캐시 미스(실과금) 경로는 identity별 일일 상한(`WEB_DAILY_LLM_LIMIT`, 기본 100 — 템플릿 파라미터 `WebDailyLlmLimit`로 코드 수정 없이 조정)으로 비용 폭탄을 사전 차단한다(근거 `docs/web-design.md` 결정 8-②). 캐시 히트는 비용 0이라 상한에서 제외된다.
+
+### 10-4. 여러 후보 추천 순위 (`POST /compare`) — 2026-07-27
+
+일괄 분석이 끝난 후보 식당들의 리뷰 요약을 비교해 추천 순위를 매긴다(VOC: "약속 후보 몇 곳 중 추천 순위"). 신규 스크래핑 0회 — 이미 캐시된 요약만 입력으로 쓰고 LLM(Haiku) 1회로 순위를 산정한다. 동기 처리(잡+폴링 아님 — 근거 `docs/web-design.md` 결정 10).
+
+**`POST /compare`** (Bearer 세션 필요, 동기)
+
+요청:
+```json
+{ "place_ids": ["1234567", "7654321"] }
+```
+- `place_ids`: 문자열 배열, 각 `^\d+$`. 순서 보존 중복 제거 후 **2~5개**여야 한다.
+- 서버가 각 place_id의 요약을 공유 캐시(web→prod read-through)에서 **직접 조회**한다 — 클라이언트가 보낸 요약은 받지 않는다(위조·프롬프트 인젝션 방어).
+
+응답 (200):
+```json
+{ "ranking": [
+    {"rank": 1, "place_id": "1234567", "place_name": "...", "reason": "한 줄 근거"}
+  ],
+  "overall": "비교 총평 1~2문장",
+  "caution": "유의사항 또는 null" }
+```
+- `ranking`은 rank 1..N 연속(동순위 없음) 오름차순. place_id 집합이 입력과 정확히 일치함을 서버가 검증하고, `place_name`은 LLM 출력이 아니라 서버가 캐시에서 부착한다(환각 0).
+- 오류: 401(세션 무효)·400(body 파싱 실패 / `place_ids` 누락·형식 오류 / 개수 위반 / **미분석 후보 포함** — `missing_place_ids` 배열 동봉, 부분 순위는 반환하지 않음)·429(일일 LLM 상한 — 비교도 캐시 미스와 동일하게 카운트)·502(LLM 실패·킬 스위치 `LLM_COMMENTARY_ENABLED` off — 개별 분석 결과는 유효하므로 프론트는 순위만 실패 안내+재시도).
+
+UI: 배치 완료 항목 2곳 이상이면 "추천 순위 매기기" 버튼 노출(검색·다중 링크 화면 공통) → 순위 카드(1위 강조·근거·총평·주의) 렌더. 새 검색·새 제출·새 배치 시작 시 순위는 초기화된다.
