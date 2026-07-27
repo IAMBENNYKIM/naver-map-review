@@ -106,6 +106,7 @@ def _run_pipeline(
             review_count=cached["review_count"],
             cache_hit=True,
             updated_at=cached["updated_at"],
+            place_id=place_id,
         )
         web_store.log_usage(identity, cache_hit=True)
         # 조회 이력(보관함) 기록 + 초과분 정리(둘 다 비크리티컬).
@@ -157,6 +158,7 @@ def _run_pipeline(
         review_count=review_count,
         cache_hit=False,
         updated_at=updated_at,
+        place_id=place_id,
     )
     web_store.log_usage(identity, cache_hit=False)
     # 조회 이력(보관함) 기록 + 초과분 정리(둘 다 비크리티컬).

@@ -96,6 +96,8 @@ class TestCacheHit:
         # 캐시의 updated_at이 잡 완료 기록으로 전파된다.
         assert mocks["complete_job"].call_args.kwargs["updated_at"] == UPDATED_AT
         mocks["log_usage"].assert_called_once_with(IDENTITY, cache_hit=True)
+        # resolve된 place_id가 complete_job으로 전파된다(캐시 히트 경로).
+        assert mocks["complete_job"].call_args.kwargs["place_id"] == PLACE_ID
         # 캐시의 place_name·address로 조회 이력을 기록하고 정리한다.
         mocks["record_history"].assert_called_once_with(
             IDENTITY, PLACE_ID, "돈멜 본점", "성남시 분당구"
@@ -160,6 +162,15 @@ class TestFreshAnalysis:
         )
         mocks["trim_history"].assert_called_once_with(IDENTITY)
         mocks["fail_job"].assert_not_called()
+
+    def test_캐시_미스_완료시_resolve된_place_id를_complete_job에_전달한다(self, monkeypatch):
+        # naver_url 경로 — resolve_place가 반환한 place_id가 complete_job으로 전파된다.
+        mocks = _patch_common(monkeypatch)
+        _patch_pipeline(monkeypatch)
+
+        web_worker_handler.lambda_handler(_event(), None)
+
+        assert mocks["complete_job"].call_args.kwargs["place_id"] == PLACE_ID
 
     def test_캐시_미스면_collecting_summarizing_단계를_순서대로_전이한다(self, monkeypatch):
         from unittest.mock import call

@@ -127,6 +127,48 @@ class TestJobLifecycle:
             assert web_store.get_job("job-x") is None
 
 
+class TestCompleteJobPlaceId:
+    """complete_job의 place_id 파라미터 — resolve된 place_id를 잡에 노출."""
+
+    def test_place_id를_전달하면_SET된다(self, web_tables):
+        # naver_url 경로처럼 create_job이 place_id 없이 잡을 만든 뒤, 워커가 resolve한
+        # place_id를 complete_job에 전달하면 잡에 기록된다.
+        web_store.create_job("job-pid", "친구A", "https://naver.me/abc")
+
+        web_store.complete_job(
+            job_id="job-pid",
+            summary_json="{}",
+            place_name="이름",
+            address="주소",
+            review_count=10,
+            cache_hit=False,
+            updated_at="2026-07-07T12:00:00+09:00",
+            place_id="33099281",
+        )
+
+        job = web_store.get_job("job-pid")
+        assert job["place_id"] == "33099281"
+
+    def test_기본값_빈문자열이면_기존_place_id를_덮지_않는다(self, web_tables):
+        # place_id 경로: create_job이 place_id를 이미 남겼고, complete_job은 기본값("")
+        # 이면 그 값을 SET하지 않아 기존 place_id가 보존된다.
+        web_store.create_job("job-keep", "친구A", "", "77777")
+
+        web_store.complete_job(
+            job_id="job-keep",
+            summary_json="{}",
+            place_name="이름",
+            address="주소",
+            review_count=10,
+            cache_hit=True,
+            updated_at="2026-07-07T12:00:00+09:00",
+        )
+
+        job = web_store.get_job("job-keep")
+        # 기존 place_id가 빈 문자열로 덮이지 않고 보존돼야 한다.
+        assert job["place_id"] == "77777"
+
+
 # ---------------------------------------------------------------------------
 # 진행 단계 갱신 (update_job_stage) — 폴링 노출용
 # ---------------------------------------------------------------------------

@@ -152,33 +152,44 @@ def complete_job(
     review_count: int,
     cache_hit: bool,
     updated_at: str,
+    place_id: str = "",
 ) -> None:
     """잡을 ``done`` 상태로 갱신하고 분석 결과를 기록한다. 실패는 로깅만(비크리티컬).
 
     updated_at은 요약 캐시의 갱신 시점(KST ISO)으로, /result 응답까지 전파된다.
+    place_id는 resolve된 장소 식별자로, truthy일 때만 SET한다(빈 문자열로 create_job이
+    남긴 기존 place_id를 덮지 않도록 — naver_url 경로는 워커가 resolve한 값을 전달한다).
     """
+    set_clauses = [
+        "#status = :status",
+        "summary_json = :summary_json",
+        "place_name = :place_name",
+        "address = :address",
+        "review_count = :review_count",
+        "cache_hit = :cache_hit",
+        "updated_at = :updated_at",
+        "completed_at = :completed_at",
+    ]
+    values = {
+        ":status": _STATUS_DONE,
+        ":summary_json": summary_json,
+        ":place_name": place_name,
+        ":address": address,
+        ":review_count": review_count,
+        ":cache_hit": cache_hit,
+        ":updated_at": updated_at,
+        ":completed_at": _now_kst_iso(),
+    }
+    # place_id는 truthy일 때만 SET에 포함한다(빈 문자열로 기존 값을 덮지 않는다).
+    if place_id:
+        set_clauses.append("place_id = :place_id")
+        values[":place_id"] = place_id
     try:
         _jobs_table().update_item(
             Key={"job_id": job_id},
-            UpdateExpression=(
-                "SET #status = :status, summary_json = :summary_json, "
-                "place_name = :place_name, address = :address, "
-                "review_count = :review_count, cache_hit = :cache_hit, "
-                "updated_at = :updated_at, completed_at = :completed_at"
-            ),
+            UpdateExpression="SET " + ", ".join(set_clauses),
             ExpressionAttributeNames={"#status": "status"},
-            ExpressionAttributeValues=convert_floats_to_decimal(
-                {
-                    ":status": _STATUS_DONE,
-                    ":summary_json": summary_json,
-                    ":place_name": place_name,
-                    ":address": address,
-                    ":review_count": review_count,
-                    ":cache_hit": cache_hit,
-                    ":updated_at": updated_at,
-                    ":completed_at": _now_kst_iso(),
-                }
-            ),
+            ExpressionAttributeValues=convert_floats_to_decimal(values),
         )
     except Exception as error:  # noqa: BLE001 (잡 완료 기록 실패는 비크리티컬)
         logger.warning("잡 완료 기록 실패(무시, job_id=%s): %s", job_id, error)
