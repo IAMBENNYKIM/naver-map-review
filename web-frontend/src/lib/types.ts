@@ -97,6 +97,12 @@ export interface AnalysisResult {
    * 구버전 백엔드 응답에는 없을 수 있어 null 을 허용한다.
    */
   placeId: string | null;
+  /**
+   * [임시 — 응답 지연 대조군 측정용] 이 요약을 생성한 분석 모델명.
+   * 캐시 히트 결과는 생성 모델을 알 수 없어 항상 null 이다.
+   * 측정 종료 후 이 필드와 ResultCard 표시를 함께 제거한다.
+   */
+  analysisModel: string | null;
 }
 
 /** `POST /compare` 응답의 순위 항목 한 곳 (snake_case → camelCase 매핑 후). */

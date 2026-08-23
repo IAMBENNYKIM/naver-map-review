@@ -266,6 +266,8 @@ interface RawResultResponse {
   updated_at?: string;
   error_message?: string;
   place_id?: string;
+  /** [임시 — 모델 대조군 측정용] 측정 종료 시 제거. */
+  analysis_model?: string;
 }
 
 /**
@@ -377,6 +379,8 @@ export async function fetchResult(
     updatedAt: raw.updated_at ?? null,
     errorMessage: raw.error_message ?? null,
     placeId: raw.place_id ?? null,
+    // [임시 — 모델 대조군 측정용] 빈 문자열(캐시 히트)·부재는 null 로 접는다.
+    analysisModel: raw.analysis_model || null,
   };
 }
 
