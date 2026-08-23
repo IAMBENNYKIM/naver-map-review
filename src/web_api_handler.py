@@ -405,11 +405,6 @@ def _handle_result(event: dict) -> dict:
             "cache_hit": job.get("cache_hit"),
             "updated_at": job.get("updated_at"),
             "place_id": job.get("place_id", ""),
-            # [임시 — 응답 지연 대조군 측정용] 이 요약을 생성한 분석 모델을 노출한다.
-            # 캐시 히트 요약은 과거에 다른 모델로 생성됐을 수 있어 현재 상수를 찍으면
-            # 거짓 표시가 된다. 따라서 신선 분석(cache_hit=False)에만 값을 채운다.
-            # 측정 종료 후 이 필드와 프론트 표시(types/api/ResultCard)를 함께 제거한다.
-            "analysis_model": "" if job.get("cache_hit") else config.ANTHROPIC_MODEL,
         }
     elif status == "error":
         payload = {"status": "error", "error_message": job.get("error_message")}

@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   Database,
   Clock,
-  Cpu,
   Copy,
   Check,
   Share2,
@@ -41,8 +40,6 @@ interface ResultCardProps {
 export function ResultCard({ result, onRefresh, isRefreshing }: ResultCardProps) {
   const { summary, rawSummaryJson, placeName, address, reviewCount, cacheHit } =
     result;
-  // [임시 — 응답 지연 대조군 측정용] 측정 종료 시 이 변수와 아래 배지를 함께 제거한다.
-  const { analysisModel } = result;
 
   const updatedLabel = formatUpdatedAt(result.updatedAt);
   // 복사 완료 피드백 상태 (1.5초 후 원복).
@@ -89,14 +86,6 @@ export function ResultCard({ result, onRefresh, isRefreshing }: ResultCardProps)
               <Badge tone="accent" className="shrink-0">
                 <Database className="h-3 w-3" aria-hidden="true" />
                 캐시
-              </Badge>
-            ) : null}
-            {/* [임시 — 응답 지연 대조군 측정용] 신선 분석의 생성 모델 표시.
-                측정 종료 시 이 블록과 Cpu 임포트·analysisModel 참조를 함께 제거한다. */}
-            {analysisModel ? (
-              <Badge tone="neutral" className="shrink-0">
-                <Cpu className="h-3 w-3" aria-hidden="true" />
-                {analysisModel}
               </Badge>
             ) : null}
           </div>
