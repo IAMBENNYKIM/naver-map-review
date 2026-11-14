@@ -23,6 +23,7 @@
 | 코드 구조·인프라·테이블 스키마 | `ARCHITECTURE.md` |
 | 요구사항 / 기능 명세·JSON 계약 | `REQUIREMENTS.md` / `PRD.md` |
 | 웹 설계 결정 (격리·비용 방어·잡+폴링 근거) | `docs/web-design.md` |
+| 리뷰 요약 품질 평가 (모델 비열등성 기준·진행 현황) | `docs/quality-eval-plan.md` (스크립트 `experiments/eval/`) |
 | 하드 제약·워크플로우·시크릿 스키마 | 이 문서 |
 
 ## 역할 분담: Advisor / Worker

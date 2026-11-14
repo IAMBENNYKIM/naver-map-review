@@ -89,7 +89,7 @@
 
 - [x] 5-9 (A/D) 웹 응답 시간 단축 6종 (2026-07-17):
   - **캐시 히트 API 직결(#1)**: `/analyze` place_id 경로에서 WebApiFunction이 공유 캐시(`lookup_cached_summary`)를 직접 조회, 히트 시 `create_completed_job`으로 done 잡 즉시 생성·워커 invoke 생략(API 계약 무변경 202). `naver_url` 경로는 종전대로 워커행.
-  - **리뷰 분석 모델 Haiku 4.5 전환(#2)**: `ANTHROPIC_MODEL=claude-haiku-4-5`(리뷰 48건 실측 Sonnet 4.5 16.5초→Haiku 9.8초, 품질 동등). 프롬프트 결함(menus에 장소 통계 라벨·수치 복사) 수정 + mentions 내림차순 방어 정렬, anthropic 클라이언트 timeout 60초·재시도 0. Sonnet 5는 기본 thinking으로 비스트리밍 호출과 비호환이라 제외. `ANTHROPIC_MODEL`은 Telegram 공유 상수(재배포 전까지 종전 모델).
+  - **리뷰 분석 모델 Haiku 4.5 전환(#2)**: `ANTHROPIC_MODEL=claude-haiku-4-5`(리뷰 48건 실측 Sonnet 4.5 16.5초→Haiku 9.8초, 품질은 정성 대조상 동등 — 정량 검증은 5-14). 프롬프트 결함(menus에 장소 통계 라벨·수치 복사) 수정 + mentions 내림차순 방어 정렬, anthropic 클라이언트 timeout 60초·재시도 0. Sonnet 5는 기본 thinking으로 비스트리밍 호출과 비호환이라 제외. `ANTHROPIC_MODEL`은 Telegram 공유 상수(재배포 전까지 종전 모델).
   - **워밍 핑(#3)**: EventBridge Schedule(`rate(5 minutes)`, `{"warmup": true}`)이 두 Lambda 상시 워밍, 핸들러 최상단 즉시 반환(콜드스타트 실측 14.6초 대응, 비용 사실상 0).
   - **프론트 폴링 백오프(#4)**: `useAnalysis` 첫 조회 250ms→750ms→이후 1500ms 정속(총 예산 59.5초), 종전 고정 1.5초 선대기 제거.
   - **rate limit 간격 방식(#5)**: `_respect_rate_limit()`가 마지막 요청 시각(monotonic) 기준 잔여분만 대기(첫 요청 대기 0, 요청 간 0.5초 간격 유지).
@@ -121,6 +121,11 @@
   - **place_id 노출 보완**: `complete_job`이 resolve된 place_id를 잡에 SET(truthy만), `GET /result` done 응답에 `place_id` 추가 — URL 붙여넣기 배치에서도 비교 입력 수집 가능.
   - **프론트**: `useComparison` 훅 + `CompareRankingCard`(1위 강조), 완료 항목 2곳 이상일 때 "추천 순위 매기기" 버튼(검색·다중 링크 화면 공통), 새 검색·제출·배치 시작 시 순위 초기화.
   - 계약은 `PRD.md` §10-4, 설계 근거는 `docs/web-design.md` 결정 10. 커밋 `3fa2b64`~`6851704`.
+
+- [ ] 5-14 (A) 리뷰 요약 품질 비열등성 평가 — Haiku 4.5 vs Sonnet 4.5 (2026-08-23~, 진행 중):
+  - **대조군 지연 재측정**: `ANTHROPIC_MODEL` Sonnet 4.5 임시 원복 + 결과 카드 생성 모델 배지 임시 노출 → 측정 후 전부 revert, Haiku 4.5 복귀(커밋 `8cf1e2d`~`f704f6a`, 코드 순변경 0).
+  - **평가셋**: 검색어 8개 × 5곳 = 40곳 리뷰 덤프 고정 → 두 모델 실행 → 자동 채점(스키마 40/40 양쪽, 메뉴명 미검출 6건 사람 판정 결과 환각 0) 완료. 스크립트 `experiments/eval/`.
+  - **잔여**: 블라인드 채점 10/40곳 → 최소 20곳 채운 뒤 `aggregate.py` 재실행해 판정. 현재 **판정 보류**. 계획·판정 기준은 `docs/quality-eval-plan.md`.
 
 ## 백로그 (MVP 이후, VOC 기반 결정)
 
