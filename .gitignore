@@ -41,3 +41,7 @@ experiments/dumps/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 품질 평가 산출물 (docs/quality-eval-plan.md)
+experiments/eval/dumps/
+experiments/eval/results_*.json
