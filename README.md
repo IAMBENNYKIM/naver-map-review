@@ -6,7 +6,7 @@
 |---|---|
 | 구분 | 개인 프로젝트 (1인 기획·구현·배포·운영) |
 | 기간 | 2026-06 기획 → 2026-07 구현·배포 → 이후 운영하며 개선 |
-| 개발 | [IAMBENNYKIM](https://github.com/IAMBENNYKIM) |
+| 개발 | 김병욱 ([IAMBENNYKIM](https://github.com/IAMBENNYKIM)) |
 | 웹 | [benny-naver-review.vercel.app](https://benny-naver-review.vercel.app) (초대코드제) |
 
 ## 주요 기능
