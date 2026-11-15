@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 import httpx
 import pytest
@@ -220,89 +221,190 @@ class TestFetchPlaceDetail:
 
 
 # ---------------------------------------------------------------------------
-# fetch_reviews
+# fetch_reviews (리뷰 페이지 SSR HTML — findings.md §7)
 # ---------------------------------------------------------------------------
 
+# 픽스처는 실측 덤프(step8_m_sort_recent.html / step7g_place.html)의 Apollo state에서
+# 리뷰 목록 키·리뷰 id·방문일·키워드만 남기고 본문은 합성 문자열, 작성자는 더미로 치환했다.
+# 최신순 10 + 추천순 10, 중복 5 → 병합 15건 (실측 돈멜 본점과 동일).
+RECENT_REVIEW_URL = (
+    f"https://m.place.naver.com/restaurant/{PLACE_ID}/review/visitor?reviewSort=recent"
+)
+RECOMMENDED_REVIEW_URL = (
+    f"https://m.place.naver.com/restaurant/{PLACE_ID}/review/visitor"
+)
+FIXTURE_NICKNAME = "테스트닉네임"
+
+
+def build_review_page_html(item_ref_list, entry_map: dict) -> str:
+    """최소 리뷰 페이지 HTML을 만든다 (실측 키 형태 모사 — includeContent=true)."""
+    review_list_key = (
+        'visitorReviews({"input":{"businessId":"' + PLACE_ID + '",'
+        '"businessType":"restaurant","includeContent":true,"item":"0","size":10}})'
+    )
+    apollo_state = {
+        "ROOT_QUERY": {
+            "__typename": "Query",
+            review_list_key: {"__typename": "VisitorReviewsResult", "items": item_ref_list},
+        },
+        **entry_map,
+    }
+    return (
+        "<html><body><script>window.__APOLLO_STATE__ = "
+        + json.dumps(apollo_state, ensure_ascii=False)
+        + ";</script></body></html>"
+    )
+
+
 class TestFetchReviews:
-    def graphql_handler(self, captured_requests: list):
-        graphql_response_text = load_fixture_text("graphql_reviews.json")
+    def review_page_handler(
+        self,
+        captured_requests: list,
+        recent_html: str | None = None,
+        recommended_html: str | None = None,
+    ):
+        recent_html = recent_html or load_fixture_text("review_page_recent.html")
+        recommended_html = recommended_html or load_fixture_text(
+            "review_page_recommended.html"
+        )
 
         def handler(request: httpx.Request) -> httpx.Response:
             captured_requests.append(request)
-            return httpx.Response(
-                200,
-                text=graphql_response_text,
-                headers={"Content-Type": "application/json"},
-            )
+            url = str(request.url)
+            if url == RECENT_REVIEW_URL:
+                return httpx.Response(200, text=recent_html)
+            if url == RECOMMENDED_REVIEW_URL:
+                return httpx.Response(200, text=recommended_html)
+            return httpx.Response(404, text="not found")
 
         return handler
 
-    def test_리뷰를_계약_dict로_매핑하고_빈_본문을_제외한다(self, install_transport):
+    def test_최신순_먼저_추천순_새_id만_병합한다(self, install_transport):
         captured: list = []
-        install_transport(self.graphql_handler(captured))
+        install_transport(self.review_page_handler(captured))
 
         review_list = naver_review_collector.fetch_reviews(
-            PLACE_ID, "restaurant", limit=50
+            PLACE_ID, "restaurant", limit=20
         )
 
-        # 픽스처 3건 중 빈 본문 1건 제외 → 2건
-        assert len(review_list) == 2
+        # 최신순 10 + 추천순 10 − 중복 5 = 15
+        assert len(review_list) == 15
+        # 픽스처 본문 번호는 "최신순 → 추천순 새 id" 첫 등장 순서로 매겨져 있다
+        for index, review in enumerate(review_list, start=1):
+            assert review["text"].startswith(f"테스트 리뷰 본문 {index:02d}")
+        # 사진 스트립(includeContent=false) 목록은 섞이지 않는다
+        assert all("사진 스트립" not in review["text"] for review in review_list)
+
+    def test_리뷰를_계약_dict로_매핑한다(self, install_transport):
+        captured: list = []
+        install_transport(self.review_page_handler(captured))
+
+        review_list = naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
 
         first_review = review_list[0]
-        assert first_review["text"] == "고기가 정말 맛있고 직원분들이 직접 구워주셔서 편했어요."
         assert first_review["rating"] is None
-        assert first_review["date"] == "2026-06-28T09:19:36.000Z"
-        assert first_review["keywords"] == ["음식이 맛있어요", "친절해요", "직접 잘 구워줘요"]
+        assert first_review["date"] == "2026-11-01T08:22:03.000Z"
+        assert first_review["keywords"] == ["음식이 맛있어요", "직접 잘 구워줘요"]
 
-        # 앞뒤 공백 strip + votedKeywords null → 빈 리스트
-        second_review = review_list[1]
-        assert second_review["text"] == "웨이팅이 30분 정도 있었지만 목살이 두툼해서 만족."
-        assert second_review["keywords"] == []
+    def test_최신순_추천순_순서로_두_번_GET한다(self, install_transport):
+        captured: list = []
+        install_transport(self.review_page_handler(captured))
+
+        naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
+
+        assert [str(request.url) for request in captured] == [
+            RECENT_REVIEW_URL,
+            RECOMMENDED_REVIEW_URL,
+        ]
+        for request in captured:
+            assert request.method == "GET"
+            assert "Mobile" in request.headers["User-Agent"]  # 모바일 UA 필수
+
+    def test_빈_본문_리뷰를_제외한다(self, install_transport):
+        # 최신순 전용 리뷰(01)와 추천순 전용 리뷰(11)의 본문을 공백으로 바꾼다
+        recent_html = re.sub(
+            r'"body":"테스트 리뷰 본문 01[^"]*"',
+            '"body":"   "',
+            load_fixture_text("review_page_recent.html"),
+        )
+        recommended_html = re.sub(
+            r'"body":"테스트 리뷰 본문 11[^"]*"',
+            '"body":""',
+            load_fixture_text("review_page_recommended.html"),
+        )
+        captured: list = []
+        install_transport(
+            self.review_page_handler(captured, recent_html, recommended_html)
+        )
+
+        review_list = naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
+
+        assert len(review_list) == 13
+        assert all(review["text"].strip() for review in review_list)
+
+    def test_본문_앞뒤_공백을_strip하고_같은_id는_한_번만_남긴다(self, install_transport):
+        entry_map = {
+            "VisitorReview:a1:true": {
+                "id": "a1",
+                "body": "  목살이 두툼해서 만족.\n",
+                "votedKeywords": None,
+                "representativeVisitDateTime": "2026-06-28T09:19:36.000Z",
+            }
+        }
+        html = build_review_page_html([{"__ref": "VisitorReview:a1:true"}], entry_map)
+        captured: list = []
+        install_transport(self.review_page_handler(captured, html, html))
+
+        review_list = naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
+
+        # votedKeywords null → 빈 리스트
+        assert review_list == [
+            {
+                "text": "목살이 두툼해서 만족.",
+                "rating": None,
+                "date": "2026-06-28T09:19:36.000Z",
+                "keywords": [],
+            }
+        ]
+
+    def test_limit으로_절단한다(self, install_transport):
+        captured: list = []
+        install_transport(self.review_page_handler(captured))
+
+        review_list = naver_review_collector.fetch_reviews(
+            PLACE_ID, "restaurant", limit=3
+        )
+
+        assert len(review_list) == 3
+        assert review_list[0]["text"].startswith("테스트 리뷰 본문 01")
+
+    def test_기본_limit은_config_값이다(self, install_transport):
+        captured: list = []
+        install_transport(self.review_page_handler(captured))
+
+        review_list = naver_review_collector.fetch_reviews(PLACE_ID, "restaurant")
+
+        assert config.REVIEW_FETCH_LIMIT == 20
+        assert len(review_list) == 15  # 병합 15건 < 20
 
     def test_리뷰_dict에_닉네임_등_식별_정보가_없다(self, install_transport):
         captured: list = []
-        install_transport(self.graphql_handler(captured))
+        install_transport(self.review_page_handler(captured))
 
-        review_list = naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 50)
+        review_list = naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
 
         for review in review_list:
             assert set(review.keys()) == {"text", "rating", "date", "keywords"}
+            assert FIXTURE_NICKNAME not in json.dumps(review, ensure_ascii=False)
 
-    def test_요청_바디가_실측_배치_형식이고_size에_limit이_반영된다(self, install_transport):
+    def test_리뷰가_0건인_정상_장소는_빈_리스트다(self, install_transport):
+        empty_html = build_review_page_html([], {})
         captured: list = []
-        install_transport(self.graphql_handler(captured))
+        install_transport(self.review_page_handler(captured, empty_html, empty_html))
 
-        naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", limit=50)
+        assert naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20) == []
 
-        assert len(captured) == 1
-        request = captured[0]
-        assert str(request.url) == "https://pcmap-api.place.naver.com/graphql"
-        assert request.headers["Content-Type"] == "application/json"
-
-        body = json.loads(request.content.decode("utf-8"))
-        assert isinstance(body, list) and len(body) == 1  # 배치 배열 형식
-        assert body[0]["operationName"] == "getVisitorReviews"
-        graphql_input = body[0]["variables"]["input"]
-        assert graphql_input["businessId"] == PLACE_ID
-        assert graphql_input["businessType"] == "restaurant"
-        assert graphql_input["size"] == 50
-        assert graphql_input["item"] == "0"
-        # 인트로스펙션 금지 — 쿼리에 __type 등이 없어야 한다
-        assert "__type" not in body[0]["query"]
-
-    def test_limit이_반환_개수에도_반영된다(self, install_transport):
-        captured: list = []
-        install_transport(self.graphql_handler(captured))
-
-        review_list = naver_review_collector.fetch_reviews(
-            PLACE_ID, "restaurant", limit=1
-        )
-
-        body = json.loads(captured[0].content.decode("utf-8"))
-        assert body[0]["variables"]["input"]["size"] == 1
-        assert len(review_list) == 1  # 응답이 더 많아도 limit으로 자른다
-
-    def test_429면_즉시_ReviewCollectError_재시도_없음(self, install_transport):
+    def test_최신순_429면_즉시_ReviewCollectError_재시도_없음(self, install_transport):
         call_counter = {"count": 0}
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -312,18 +414,75 @@ class TestFetchReviews:
         install_transport(handler)
 
         with pytest.raises(naver_review_collector.ReviewCollectError, match="429"):
-            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 50)
+            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
 
-        assert call_counter["count"] == 1
+        assert call_counter["count"] == 1  # 추천순 요청도 보내지 않는다
 
-    def test_응답_구조가_다르면_ReviewCollectError(self, install_transport):
+    def test_추천순_429면_즉시_ReviewCollectError(self, install_transport):
+        captured: list = []
+        recent_html = load_fixture_text("review_page_recent.html")
+
         def handler(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, json={"unexpected": True})
+            captured.append(request)
+            if str(request.url) == RECENT_REVIEW_URL:
+                return httpx.Response(200, text=recent_html)
+            return httpx.Response(429, text="rate limited")
 
         install_transport(handler)
 
+        with pytest.raises(naver_review_collector.ReviewCollectError, match="429"):
+            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
+
+        assert len(captured) == 2
+
+    def test_HTTP_오류면_ReviewCollectError(self, install_transport):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(500, text="internal error")
+
+        install_transport(handler)
+
+        with pytest.raises(naver_review_collector.ReviewCollectError, match="500"):
+            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
+
+    def test_apollo_state가_없으면_ReviewCollectError(self, install_transport):
+        captured: list = []
+        install_transport(
+            self.review_page_handler(captured, "<html><body>captcha</body></html>")
+        )
+
         with pytest.raises(naver_review_collector.ReviewCollectError):
-            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 50)
+            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
+
+    def test_리뷰_목록_키가_없으면_ReviewCollectError(self, install_transport):
+        # 본문 포함 목록(includeContent=true)이 사라지고 사진 스트립 키만 남은 구조 변경
+        recommended_html = load_fixture_text("review_page_recommended.html").replace(
+            '\\"includeContent\\":true', '\\"includeContent\\":false'
+        )  # 픽스처의 Apollo 키는 JSON 문자열 안에 있어 따옴표가 이스케이프돼 있다
+        captured: list = []
+        install_transport(
+            self.review_page_handler(captured, recommended_html=recommended_html)
+        )
+
+        with pytest.raises(
+            naver_review_collector.ReviewCollectError, match="visitorReviews"
+        ):
+            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
+
+    def test_리뷰_참조_엔트리가_없으면_ReviewCollectError(self, install_transport):
+        html = build_review_page_html([{"__ref": "VisitorReview:missing:true"}], {})
+        captured: list = []
+        install_transport(self.review_page_handler(captured, html, html))
+
+        with pytest.raises(naver_review_collector.ReviewCollectError):
+            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
+
+    def test_items가_배열이_아니면_ReviewCollectError(self, install_transport):
+        html = build_review_page_html(None, {})
+        captured: list = []
+        install_transport(self.review_page_handler(captured, html, html))
+
+        with pytest.raises(naver_review_collector.ReviewCollectError):
+            naver_review_collector.fetch_reviews(PLACE_ID, "restaurant", 20)
 
 
 # ---------------------------------------------------------------------------

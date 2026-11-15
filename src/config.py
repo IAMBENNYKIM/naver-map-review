@@ -68,7 +68,7 @@ NAVER_REQUEST_HEADERS: dict[str, str] = {
     "Referer": "https://map.naver.com/",
     "Accept-Language": "ko-KR,ko;q=0.9",
 }
-REVIEW_FETCH_LIMIT: int = 50                 # 분석에 사용할 최대 리뷰 수
+REVIEW_FETCH_LIMIT: int = 20                 # 최대 리뷰 수 (추천순 10 + 최신순 10, 중복 제외)
 
 # ---------------------------------------------------------------------------
 # 실행 환경 분기
