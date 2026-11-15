@@ -66,7 +66,7 @@
 11. **모바일 Chrome User-Agent 필수** — 데스크톱 UA는 429 차단(실측). `config.NAVER_REQUEST_HEADERS`를 사용한다.
 12. **GraphQL 인트로스펙션 절대 금지** — 즉시 429 + 지속 차단(실사고).
 13. 429 응답은 **무재시도 즉시 실패**(`ReviewCollectError`). 요청 간 `RATE_LIMIT_DELAY`(0.5초) 준수.
-14. 엔드포인트·파라미터는 findings.md의 실측 확정값만 사용. 리뷰 기본 정렬은 **최신순** (네이버 UI 기본값 '추천순'과 다름 — 사용자 안내 문구 주의).
+14. 엔드포인트·파라미터는 findings.md의 실측 확정값만 사용. 리뷰는 m.place 리뷰 HTML SSR의 **최신순 10 + 추천순 10, 중복 제거** (GraphQL은 2026-11-15부터 WTM captcha — 호출 금지, findings.md §7). captcha 토큰·쿠키 우회 금지.
 
 ### 웹 스택 (naver-review-web)
 15. 웹은 **별도 SAM 스택**(`template-web.yaml`) — 기존 Telegram 봇 영향 0이 절대 제약. 배포는 반드시 `/deploy-web` 스킬을 경유한다.

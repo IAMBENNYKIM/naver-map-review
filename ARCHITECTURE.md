@@ -33,7 +33,7 @@ Telegram과 **완전히 격리된 별도 CloudFormation 스택**(제약: 기존 
    naver.me → place_id 해석 (naver_review_collector)
    → 캐시 조회 (dynamo_writer)
    ├─ 히트: 저장 요약 + 갱신 시점 + /update 안내 발송
-   └─ 미스/update: 리뷰 50개 수집 (naver_review_collector)
+   └─ 미스/update: 리뷰 최대 20개 수집 (naver_review_collector)
         → Claude 분석 (review_analyst)
         → MarkdownV2 포맷 (review_formatter)
         → 발송 (telegram_sender) → 캐시 저장 (dynamo_writer, non-critical)
@@ -47,7 +47,7 @@ Telegram과 **완전히 격리된 별도 CloudFormation 스택**(제약: 기존 
 | `webhook_handler.py` | WebhookFunction 진입점. 검증·파싱·비동기 invoke·즉답 | 항상 200. `asyncio.run` 래퍼 |
 | `worker_handler.py` | WorkerFunction 진입점. 수집→분석→발송 오케스트레이션 | 예외 시 사용자 실패 안내 + 개발자 알림 |
 | `command_router.py` | 메시지 → 액션 결정(analyze/update/help), Worker 이벤트 생성 | URL 정규식 추출 |
-| `naver_review_collector.py` | place_id 해석, 리뷰 50개 수집·파싱 (조회당 3요청: naver.me 리다이렉트 → m.place Apollo → pcmap-api GraphQL). `search_places(keyword, limit=10)`=instant-search 후보 리스트(웹 검색용, **coords 필수**) | httpx only, **모바일 UA 필수**(데스크톱 429), 429 무재시도. `_respect_rate_limit()`는 마지막 요청 시각(monotonic) 기준 잔여분만 대기(첫 요청 대기 0, 요청 간 `RATE_LIMIT_DELAY` 0.5초 간격 보장). 검색 엔드포인트·`coords` 원천 `experiments/findings.md` §6 |
+| `naver_review_collector.py` | place_id 해석, 리뷰 수집·파싱 (조회당 4요청: naver.me 리다이렉트 → m.place 장소 상세 Apollo → m.place 리뷰 HTML 최신순(`?reviewSort=recent`)·추천순 SSR 각 10건, 리뷰 id 중복 제거 최대 20건. GraphQL은 2026-11-15 WTM captcha 적용으로 사용 중단 — findings.md §7). `search_places(keyword, limit=10)`=instant-search 후보 리스트(웹 검색용, **coords 필수**) | httpx only, **모바일 UA 필수**(데스크톱 429), 429 무재시도. `_respect_rate_limit()`는 마지막 요청 시각(monotonic) 기준 잔여분만 대기(첫 요청 대기 0, 요청 간 `RATE_LIMIT_DELAY` 0.5초 간격 보장). 검색 엔드포인트·`coords` 원천 `experiments/findings.md` §6 |
 | `review_analyst.py` | Claude 1회 호출, PRD §4 JSON 계약 출력 | non-critical, 실패 시 None |
 | `review_formatter.py` | 분석 JSON → MarkdownV2, 이스케이프 헬퍼 | 모든 동적 텍스트 이스케이프 강제 |
 | `dynamo_writer.py` | 캐시·last_query read/write | 쓰기 non-critical, float→Decimal |
