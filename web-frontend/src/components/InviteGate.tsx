@@ -135,7 +135,7 @@ function HowItWorks() {
     {
       icon: ListOrdered,
       title: "어떤 리뷰를 읽나요",
-      body: "네이버 '리뷰' 탭의 방문자 리뷰를 최신순(최근 방문 우선)으로 최대 50개까지 읽어요. 리뷰가 적으면 있는 만큼만, 내용이 빈 리뷰는 빼요. '사진/영상 리뷰만' 필터는 걸지 않아 전체 리뷰가 대상이에요.",
+      body: "네이버 '리뷰' 탭의 방문자 리뷰 중 최신순(최근 방문 우선) 10개와 추천순 10개를 읽고, 두 목록에 겹치는 리뷰는 한 번만 세요(최대 20개). 리뷰가 적으면 있는 만큼만, 내용이 빈 리뷰는 빼요. '사진/영상 리뷰만' 필터는 걸지 않아 전체 리뷰가 대상이에요.",
     },
     {
       icon: ShieldCheck,
@@ -150,7 +150,7 @@ function HowItWorks() {
     {
       icon: Sparkles,
       title: "요약은 어떻게 만드나요",
-      body: "총평·장점·단점·주의사항은 위 최신순 리뷰 본문에서 반복 언급 위주로 AI(Claude)가 정리하고, 메뉴별 추천도(추천·호불호·비추천)는 리뷰 본문과 네이버 메뉴 언급 통계를 함께 근거로 판단해요.",
+      body: "총평·장점·단점·주의사항은 위 최신순·추천순 리뷰 본문에서 반복 언급 위주로 AI(Claude)가 정리하고, 메뉴별 추천도(추천·호불호·비추천)는 리뷰 본문과 네이버 메뉴 언급 통계를 함께 근거로 판단해요.",
     },
   ];
 
@@ -190,10 +190,10 @@ function HowItWorks() {
             직접 대조해볼 수 있어요
           </p>
           <p className="mt-1 text-sm leading-relaxed text-muted">
-            같은 장소를 네이버 지도에서 열고 <strong className="font-semibold text-foreground">&lsquo;리뷰&rsquo; 탭에서 정렬을 &lsquo;최신순&rsquo;으로</strong>{" "}
-            바꾸면(네이버 기본값은 &lsquo;추천순&rsquo;이라 꼭 바꿔야 우리와 같아져요) 우리가 읽은 것과{" "}
-            <strong className="font-semibold text-foreground">같은 리뷰들을 위에서부터</strong>{" "}
-            직접 확인할 수 있어요. 메뉴 언급 숫자는 같은 탭 상단 &lsquo;메뉴&rsquo; 칩에서 바로 대조돼요.
+            같은 장소를 네이버 지도에서 열고 <strong className="font-semibold text-foreground">&lsquo;리뷰&rsquo; 탭의 &lsquo;추천순&rsquo;(네이버 기본값)과 &lsquo;최신순&rsquo;</strong>{" "}
+            목록을 각각 보면, 우리가 읽은 건{" "}
+            <strong className="font-semibold text-foreground">두 목록의 위에서부터 10개씩</strong>이에요.
+            두 목록에 함께 있는 리뷰는 한 번만 셌어요. 메뉴 언급 숫자는 같은 탭 상단 &lsquo;메뉴&rsquo; 칩에서 바로 대조돼요.
           </p>
         </div>
 
