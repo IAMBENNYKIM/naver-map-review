@@ -157,7 +157,7 @@ sam deploy --stack-name naver-review-web `
 - 출력 **`WebApiUrl`** 복사 → Vercel 환경변수에 사용.
 - (선택 스모크) `Invoke-RestMethod -Method Post -Uri "<WebApiUrl>/invite" -ContentType "application/json" -Body '{"code":"..."}'` → `token` 반환 확인.
 
-배포 리소스: `WebApiFunction`(256MB/10s), `WebWorkerFunction`(512MB/120s), `web_review_cache`·`web_jobs`(TTL 1h)·`web_usage`, 조건부 `MonthlyCostBudget`. prod 캐시는 **읽기전용 read-through**(이름 참조, 이 스택이 소유하지 않음).
+배포 리소스: `WebApiFunction`(512MB/20s), `WebWorkerFunction`(512MB/120s), `web_review_cache`·`web_jobs`(TTL 1h)·`web_usage`, 조건부 `MonthlyCostBudget`. prod 캐시는 **읽기전용 read-through**(이름 참조, 이 스택이 소유하지 않음).
 
 **⚠️ 재배포(코드만 변경) 시 파라미터 전량 명시** — CLI `--parameter-overrides`는 **생략한 파라미터를 template 기본값으로 되돌린다**. 그냥 코드만 다시 올리려고 파라미터를 비우면 `AllowedOrigin`이 `*`로 **CORS가 원복**되고 `MonthlyCostBudget`이 **삭제**된다. 배포 전 현행값을 조회해 그대로 넘겨라:
 

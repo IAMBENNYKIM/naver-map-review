@@ -104,7 +104,8 @@ Resources:
       FunctionName: naver-review-web-api
       Handler: web_api_handler.lambda_handler
       CodeUri: src/
-      MemorySize: 256
+      # 512MB: /search의 anthropic SDK 콜드 임포트가 256MB(저CPU)에서 14초 가까이 걸려 상향 (2026-11-15)
+      MemorySize: 512
       # /search의 LLM 정규화(timeout 5초)+네이버 검색 동기 처리 여유. API GW 29초 제한 내.
       Timeout: 20
       Description: 초대·세션 발급 / 잡 생성 + 비동기 invoke / 결과 폴링 / 관리자 통계
