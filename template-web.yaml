@@ -17,6 +17,10 @@ Parameters:
     Type: String
     Default: naver-review/web
     Description: 웹 전용 Secrets Manager 시크릿 이름 (config.SECRETS_NAME 와 일치)
+  SsmParameterName:
+    Type: String
+    Default: /naver-review/web
+    Description: Parameter Store SecureString 파라미터 이름 (config.SSM_PARAMETER_NAME 와 일치, 반드시 / 로 시작). 없으면 SecretsName 으로 폴백
   ProdReviewCacheTable:
     Type: String
     Default: prod_review_cache
@@ -114,6 +118,7 @@ Resources:
           # AWS_DEFAULT_REGION/AWS_REGION 은 Lambda 예약 키 — 런타임이 자동 주입(설정 금지).
           # LOCAL_DEV 미설정(기본 false) → config 가 Secrets Manager 경로 사용.
           SECRETS_NAME: !Ref SecretsName
+          SSM_PARAMETER_NAME: !Ref SsmParameterName
           DYNAMO_TABLE_PREFIX: !Ref TablePrefix
           WEB_WORKER_FUNCTION_NAME: !Ref WebWorkerFunction
           SEARCH_LLM_ENABLED: !Ref SearchLlmEnabled
@@ -236,6 +241,22 @@ Resources:
                 - secretsmanager:GetSecretValue
               Resource:
                 - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SecretsName}-*"
+            - Sid: ParameterStoreRead
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmParameterName}"
+            - Sid: ParameterStoreDecrypt
+              # SecureString 복호화. SSM을 거친 호출만 허용 (기본 aws/ssm 키)
+              Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource:
+                - !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
         # prod 캐시 테이블(이 스택이 소유하지 않음)은 읽기 전용만 부여한다(하드 제약 16 — 쓰기 금지).
         - DynamoDBReadPolicy:
             TableName: !Ref ProdReviewCacheTable
@@ -255,6 +276,7 @@ Resources:
       Environment:
         Variables:
           SECRETS_NAME: !Ref SecretsName
+          SSM_PARAMETER_NAME: !Ref SsmParameterName
           DYNAMO_TABLE_PREFIX: !Ref TablePrefix
           PROD_REVIEW_CACHE_TABLE: !Ref ProdReviewCacheTable
           LLM_COMMENTARY_ENABLED: !Ref LlmCommentaryEnabled
@@ -309,6 +331,22 @@ Resources:
                 - secretsmanager:GetSecretValue
               Resource:
                 - !Sub "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${SecretsName}-*"
+            - Sid: ParameterStoreRead
+              Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource:
+                - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmParameterName}"
+            - Sid: ParameterStoreDecrypt
+              # SecureString 복호화. SSM을 거친 호출만 허용 (기본 aws/ssm 키)
+              Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource:
+                - !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
 
   # -------------------------------------------------------------------------
   # DynamoDB — 웹 전용 리뷰 요약 캐시 (온디맨드, PK=place_key, TTL 미사용)

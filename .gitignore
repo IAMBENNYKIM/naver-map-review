@@ -1,6 +1,7 @@
 # 환경 변수 / 시크릿
 .env
 .env.local
+tmp-secret.json
 
 # Python
 __pycache__/

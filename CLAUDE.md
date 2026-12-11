@@ -54,7 +54,7 @@
 
 ### 보안·PII
 5. chat_id 허용목록 검사 + `X-Telegram-Bot-Api-Secret-Token` 헤더를 `hmac.compare_digest` 상수시간 비교.
-6. 시크릿은 이중 로드(로컬 `.env` ↔ Lambda Secrets Manager)만 사용. 하드코딩 금지. `config._SECRET_KEYS`와 `.env.example` 키 목록을 항상 일치시킨다.
+6. 시크릿은 이중 로드(로컬 `.env` ↔ Lambda Parameter Store SecureString, 파라미터가 없으면 Secrets Manager 폴백)만 사용. 절차는 `docs/setup-guide.md` §4-1. 하드코딩 금지. `config._SECRET_KEYS`와 `.env.example` 키 목록을 항상 일치시킨다.
 7. PII 최소화 로깅: 리뷰 본문·chat_id 전문을 INFO 로그에 남기지 않는다. 리뷰어 닉네임 등 식별 정보는 수집 자체를 하지 않는다.
 
 ### 탄력성 (non-critical 실패)
@@ -109,7 +109,7 @@ cd web-frontend; npm run build; npm run lint   # 프론트 변경 시
 
 배포 명령은 `/deploy-telegram`·`/deploy-web` 스킬이 정확한 절차를 담고 있다. 수기 조합 금지.
 
-## 시크릿 스키마 (`.env` / Secrets Manager 공통)
+## 시크릿 스키마 (`.env` / Parameter Store / Secrets Manager 공통)
 
 - Telegram 스택 (`naver-review/production`): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS`(JSON 배열 문자열), `TELEGRAM_DEVELOPER_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `ANTHROPIC_API_KEY`
 - 웹 스택 (`naver-review/web`): `ANTHROPIC_API_KEY`(재사용), `WEB_SESSION_SECRET`, `WEB_INVITE_CODES`(`{"코드":"표시이름"}` JSON 문자열), `WEB_ADMIN_TOKEN`

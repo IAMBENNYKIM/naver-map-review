@@ -2,7 +2,9 @@
 
 모든 모듈이 참조하는 전역 상수와 자격증명을 단일 진입점에서 관리한다.
 로컬 개발은 `.env`(환경변수 ``LOCAL_DEV=true``), 프로덕션(Lambda)은
-AWS Secrets Manager(시크릿 이름 ``SECRETS_NAME``)에서 이중 로드한다.
+AWS Systems Manager Parameter Store(SecureString 파라미터 ``SSM_PARAMETER_NAME``)에서
+로드한다. 파라미터가 아직 없으면 기존 Secrets Manager(``SECRETS_NAME``)로 폴백한다
+(무료 플랜 종료 대비 비용 절감 이전).
 
 보안: 키/토큰을 코드에 평문 하드코딩하지 않는다. 자격증명은 모두
 `get_secret()` 결과에서 추출하여 모듈 레벨 변수로 노출한다.
@@ -73,9 +75,12 @@ REVIEW_FETCH_LIMIT: int = 20                 # 최대 리뷰 수 (추천순 10 +
 # ---------------------------------------------------------------------------
 # 실행 환경 분기
 # ---------------------------------------------------------------------------
-# LOCAL_DEV=true → .env 로드, 그 외 → AWS Secrets Manager
+# LOCAL_DEV=true → .env 로드, 그 외 → Parameter Store (없으면 Secrets Manager 폴백)
 LOCAL_DEV: bool = os.getenv("LOCAL_DEV", "false").lower() == "true"
 SECRETS_NAME: str = os.getenv("SECRETS_NAME", "naver-review/production")
+# Parameter Store SecureString 파라미터 이름. 값은 Secrets Manager와 같은 JSON 문자열.
+# 표준 파라미터는 무료지만 값이 4096바이트 이하여야 한다.
+SSM_PARAMETER_NAME: str = os.getenv("SSM_PARAMETER_NAME", f"/{SECRETS_NAME}")
 AWS_REGION: str = os.getenv("AWS_DEFAULT_REGION", "ap-northeast-2")
 
 # WorkerFunction 함수명 (WebhookFunction이 비동기 invoke할 대상). template.yaml이 주입.
@@ -128,18 +133,69 @@ _SECRET_KEYS: tuple[str, ...] = (
 )
 
 
-def get_secret(secret_name: str = SECRETS_NAME) -> dict:
+def get_secret(
+    secret_name: str = SECRETS_NAME,
+    parameter_name: str = SSM_PARAMETER_NAME,
+) -> dict:
     """자격증명 dict를 반환한다. 실행 환경에 따라 소스가 분기된다.
 
     - ``LOCAL_DEV=true``: `python-dotenv`로 `.env`를 로드해 환경변수에서 조립.
-    - 그 외(Lambda): `boto3` Secrets Manager에서 시크릿 JSON을 로드.
+    - 그 외(Lambda): Parameter Store SecureString에서 JSON을 로드한다.
+      파라미터가 없을 때(``ParameterNotFound``)만 Secrets Manager로 폴백한다.
+      권한 오류 등 다른 실패는 폴백하지 않고 그대로 드러낸다.
 
     Raises:
-        RuntimeError: Secrets Manager 조회·파싱 실패 시 (명확한 메시지 포함).
+        RuntimeError: 조회·파싱 실패 시 (명확한 메시지 포함).
     """
     if LOCAL_DEV:
         return _load_secret_from_dotenv()
+    secret = _load_secret_from_parameter_store(parameter_name)
+    if secret is not None:
+        return secret
+    logging.getLogger(__name__).warning(
+        "Parameter Store 파라미터 없음(%s) → Secrets Manager 폴백", parameter_name
+    )
     return _load_secret_from_secrets_manager(secret_name)
+
+
+def _parse_secret_json(secret_string: str, source: str) -> dict:
+    """시크릿 JSON 문자열을 dict로 파싱한다. 실패 시 출처를 담은 RuntimeError."""
+    try:
+        parsed = json.loads(secret_string)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"{source} JSON 파싱 실패: {error}") from error
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"{source} 값이 JSON 객체가 아닙니다")
+    return parsed
+
+
+def _load_secret_from_parameter_store(parameter_name: str) -> dict | None:
+    """Parameter Store SecureString에서 시크릿 JSON을 로드한다.
+
+    Returns:
+        파싱된 dict. 파라미터가 존재하지 않으면 ``None``(호출부가 폴백 결정).
+    """
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    client = boto3.client("ssm", region_name=AWS_REGION)
+    try:
+        response = client.get_parameter(Name=parameter_name, WithDecryption=True)
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ParameterNotFound":
+            return None
+        raise RuntimeError(
+            f"Parameter Store 파라미터 로드 실패 (이름: {parameter_name}): {error}"
+        ) from error
+    except BotoCoreError as error:
+        raise RuntimeError(
+            f"Parameter Store 파라미터 로드 실패 (이름: {parameter_name}): {error}"
+        ) from error
+
+    value = response.get("Parameter", {}).get("Value")
+    if not value:
+        raise RuntimeError(f"Parameter Store 파라미터가 비어 있습니다 (이름: {parameter_name})")
+    return _parse_secret_json(value, f"Parameter Store 파라미터 (이름: {parameter_name})")
 
 
 def _load_secret_from_dotenv() -> dict:
