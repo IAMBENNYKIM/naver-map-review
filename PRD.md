@@ -131,7 +131,7 @@ Webhook payload → Worker 전달 이벤트: `{"chat_id": int, "action": "analyz
 - **모델** `claude-sonnet-4-5`($3/$15 per MTok). 신규 분석 1건 입력 ≈ 9,515토큰(리뷰 48개), 출력 ≈ 900토큰.
 - **신규 조회 / `/update`**: Claude ≈ **$0.04(약 55~60원)**. 리뷰 개수에 비례(20개면 ~$0.02).
 - **캐시 히트 / 안내 메시지**: Claude 호출 없음 → **사실상 0원**.
-- **AWS**: Lambda·API Gateway·DynamoDB는 프리 티어·소액으로 요청당 반올림 0원. 고정비는 Secrets Manager ≈ **$0.40/월**.
+- **AWS**: Lambda·API Gateway·DynamoDB는 프리 티어·소액으로 요청당 반올림 0원. 고정비는 Secrets Manager ≈ **$0.40/월**(시크릿당). 2026-12 Parameter Store 표준 파라미터(무료)로 이전 — `docs/setup-guide.md` §4-1.
 - 비용 절감 레버: 모델 다운그레이드(`ANTHROPIC_MODEL`), `REVIEW_FETCH_LIMIT` 축소, 전역 캐시로 식당당 1회만 과금.
 
 ## 10. 웹 진입점 (MVP 이후 확장 — 2026-07-07 라이브)
