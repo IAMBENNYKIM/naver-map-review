@@ -20,7 +20,7 @@ model: opus
 - `async def lambda_handler` 금지 — `def lambda_handler` 안에서 `asyncio.run()` 래퍼 사용
 - webhook은 어떤 경우에도 200 반환 (예외 흡수, Telegram 재시도 폭주 방지)
 - chat_id 허용목록 검사 + secret token은 `hmac.compare_digest` 상수시간 비교
-- 시크릿은 config.py 이중 로드(.env ↔ Secrets Manager)만 사용. 하드코딩 금지. `config._SECRET_KEYS`와 `.env.example`을 항상 일치시킬 것
+- 시크릿은 config.py 이중 로드(.env ↔ Parameter Store, 없으면 Secrets Manager 폴백)만 사용. 하드코딩 금지. `config._SECRET_KEYS`와 `.env.example`을 항상 일치시킬 것
 - DynamoDB 쓰기는 non-critical (실패해도 사용자 응답은 발송). float는 Decimal로 변환
 - Claude 요약 실패는 non-critical (수집 성공 사실과 함께 폴백 응답)
 - Telegram 발송은 MarkdownV2 — review_formatter의 이스케이프 헬퍼 필수 경유

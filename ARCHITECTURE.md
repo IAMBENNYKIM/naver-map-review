@@ -43,7 +43,7 @@ Telegram과 **완전히 격리된 별도 CloudFormation 스택**(제약: 기존 
 
 | 모듈 | 역할 | 유의점 |
 |------|------|--------|
-| `config.py` | 설정·시크릿 이중 로드(.env ↔ Secrets Manager), 전역 상수. 루트 로거 레벨 INFO 명시(Lambda 기본 WARNING이라 INFO 로그 미출력이던 문제 수정) | 모든 모듈이 import. `_SECRET_KEYS` = `.env.example` |
+| `config.py` | 설정·시크릿 이중 로드(.env ↔ Parameter Store SecureString `/` + SecretsName, 없으면 Secrets Manager 폴백), 전역 상수. 루트 로거 레벨 INFO 명시(Lambda 기본 WARNING이라 INFO 로그 미출력이던 문제 수정) | 모든 모듈이 import. `_SECRET_KEYS` = `.env.example` |
 | `webhook_handler.py` | WebhookFunction 진입점. 검증·파싱·비동기 invoke·즉답 | 항상 200. `asyncio.run` 래퍼 |
 | `worker_handler.py` | WorkerFunction 진입점. 수집→분석→발송 오케스트레이션 | 예외 시 사용자 실패 안내 + 개발자 알림 |
 | `command_router.py` | 메시지 → 액션 결정(analyze/update/help), Worker 이벤트 생성 | URL 정규식 추출 |

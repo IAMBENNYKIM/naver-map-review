@@ -70,6 +70,23 @@ aws secretsmanager create-secret `
 > 따옴표 이스케이프가 번거로우면 AWS 콘솔 Secrets Manager UI에서 키/값으로 입력해도 된다.
 > 시크릿 이름을 바꾸려면 `samconfig.toml`의 `SecretsName` 파라미터도 함께 바꾼다.
 
+## 4-1. Parameter Store로 이전 (비용 절감, 2026-12)
+
+Lambda는 Parameter Store SecureString(이름 = `/` + 시크릿 이름, 템플릿 파라미터 `SsmParameterName`)을 먼저 읽고,
+파라미터가 없을 때만 Secrets Manager로 폴백한다. 표준 파라미터는 추가 요금이 없고 값은 4096바이트 이하여야 한다.
+
+1. 두 스택을 새 코드로 배포한다(`/deploy-telegram`, `/deploy-web`). 이 시점엔 파라미터가 없어 Secrets Manager로 계속 동작한다.
+2. 기존 시크릿 JSON을 그대로 복사해 파라미터를 만든다(값을 화면에 출력하지 않는다). 시크릿마다 1회:
+   ```powershell
+   $v = aws secretsmanager get-secret-value --secret-id naver-review/production --query SecretString --output text --region ap-northeast-2 --profile naver-review
+   [IO.File]::WriteAllText("$PWD\tmp-secret.json", $v)   # PowerShell 따옴표 깨짐 방지 (BOM 없는 UTF-8)
+   aws ssm put-parameter --name /naver-review/production --type SecureString --tier Standard --value file://tmp-secret.json --region ap-northeast-2 --profile naver-review
+   Remove-Item tmp-secret.json
+   ```
+   웹 스택은 `naver-review/web` → `/naver-review/web`으로 같은 명령을 반복한다.
+3. 봇·웹 동작 확인 + CloudWatch 로그에 "Secrets Manager 폴백" 경고가 없는지 확인한다.
+4. 확인 후 Secrets Manager 시크릿 삭제를 예약하고, 별도 작업으로 폴백 코드·IAM 권한을 정리한다.
+
 ## 5. 배포 (sam build && sam deploy)
 
 > Claude Code 세션에서의 반복 배포는 `/deploy-telegram` 스킬(`.claude/skills/deploy-telegram/`)이 이 절차를 검증 단계까지 포함해 수행한다.
